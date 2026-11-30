@@ -64,13 +64,20 @@ try{
     const p=(await rpc('tools/call',{name:'context_settings_prepare',arguments:{role:'Neutral',area:'github',area_json:JSON.stringify(v.value),version:v.version}})).structuredContent;
     assert.equal(p.state,'awaiting_personal_decision');
     await effective(before,oldExt);
-    await page.goto(p.personal_url);
+    const response=await page.goto(p.personal_url);
+    const warning=await page.locator('[role=alert]').allTextContents();
+    assert.equal(response.status(),200,warning.join(' | '));
+    assert.equal(warning.length,0,warning.join(' | '));
     await page.locator('button[name=action][value=approve]').click();
     await page.getByText('Die dargestellte Einstellung wurde aktiviert.',{exact:true}).waitFor();
     await effective(after,ext);
     console.log('PASS MCP '+action+' read / proposal / personal web approval / stored and read back');
   }
 
+  const beforeStatus=(await rpc('tools/call',{name:'context_settings_view',arguments:{area:'access_status'}})).structuredContent.value;
+  assert.equal(beforeStatus.oauth_revoke_all.active,true);
+  assert.equal(beforeStatus.renderer.active,false);
+  assert.equal(beforeStatus.data_directory.configured,true);
   // Personal renderer in a real sandboxed browser frame, with a neutral MCP host.
   await page.goto(url+'/renderer.php');
   await page.getByRole('button',{name:'Aktiven Schlüssel anzeigen oder erzeugen'}).click();
@@ -79,6 +86,12 @@ try{
   await page.locator('#copy-renderer-grant').click();
   await page.waitForFunction(()=>document.querySelector('#copy-renderer-status').textContent.length>0);
   console.log('PASS personal key copy script executes under actual CSP');
+  const afterStatus=(await rpc('tools/call',{name:'context_settings_view',arguments:{area:'access_status'}})).structuredContent.value;
+  assert.equal(afterStatus.renderer.active,true);
+  await page.goto(url+'/access.php');
+  await page.getByText('Aktiver Schlüssel vorhanden.',{exact:false}).waitFor();
+  await page.getByText('Mindestens eine wirksame OAuth-Autorisierung vorhanden.',{exact:false}).waitFor();
+  console.log('PASS secret-free OAuth and renderer active status in web and MCP');
   const denied=await ctx.request.post(url+'/renderer.php',{headers:{Authorization:'Bearer '+bearer},data:{action:'form'}});
   assert.equal(denied.status(),403);
   const html=(await rpc('resources/read',{uri:'ui://context/decision'})).contents[0].text;
@@ -111,7 +124,8 @@ try{
     if(action==='remove')await list.getByRole('button',{name:'Eintrag 1 entfernen',exact:true}).last().click();
     else await list.getByRole('textbox',{name:'1',exact:true}).fill(ext);
     await widget.getByRole('button',{name:'Änderungsvorschau erstellen',exact:true}).click();
-    await widget.locator('#approve').waitFor();
+    try { await widget.locator('#approve').waitFor(); }
+    catch (error) { throw Error('Renderer preview '+action+': '+await widget.locator('#feedback').textContent()); }
     await effective(before,oldExt);
     await widget.locator('#approve').click();
     await widget.getByText('Einstellung aktiviert.',{exact:true}).waitFor();
