@@ -12,8 +12,8 @@ jobs:
       - name: Fetch already public delivery archives only
         run: |
           set -eux
-          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/85a0f2642bd88c5a5a999922b76c6d10eff547cd/Context.zip -o /tmp/Context.zip
-          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/85a0f2642bd88c5a5a999922b76c6d10eff547cd/Context-private.zip -o /tmp/Context-private.zip
+          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/f6ec04f6c8c0a8f58c962d58cb2fa9c11559beb2/Context.zip -o /tmp/Context.zip
+          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/f6ec04f6c8c0a8f58c962d58cb2fa9c11559beb2/Context-private.zip -o /tmp/Context-private.zip
           unzip -tq /tmp/Context.zip
           unzip -tq /tmp/Context-private.zip
           mkdir -p /tmp/d1/pixplanis-context /tmp/d1/pixplanis-private
@@ -44,6 +44,8 @@ jobs:
           exit "$failed"
       - name: Real browser against isolated local HTTPS installation
         if: always()
+        env:
+          CONTEXT_GITHUB_READ_TOKEN: ${{ github.token }}
         run: |
           set -eu
           mkdir -p /tmp/d1-browser/pixplanis-context /tmp/d1-browser/pixplanis-private /tmp/d1-driver
