@@ -102,8 +102,8 @@ jobs:
           PROXY_PID=$!
           trap 'kill "$PHP_PID" "$PROXY_PID" 2>/dev/null || true' EXIT
           npm install --prefix /tmp/d1-driver playwright --no-audit --no-fund
-          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/31f29d3a10374295ee28fe382143a220ebc56932/d1-neutral-web.mjs -o /tmp/d1-driver/test.mjs
-          node /tmp/d1-driver/test.mjs
+          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/095aec8bcd3d59a09de83152ff0c561a399a48fd/d1-neutral-web.mjs -o /tmp/d1-driver/test.mjs
+          node /tmp/d1-driver/test.mjs || { tail -80 /tmp/d1-php.log; exit 1; }
           echo "Browser test completed"
           kill "$PHP_PID" "$PROXY_PID"
           trap - EXIT
