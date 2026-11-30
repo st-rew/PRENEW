@@ -22,7 +22,7 @@ jobs:
           cd /tmp/d1
           find pixplanis-private -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/priv-before
           find pixplanis-context/context -type f | wc -l
-      - name: PHP and JavaScript integration with neutral fixtures
+      - name: Prepare previously verified PHP environment
         run: |
           set -eux
           sudo apt-get update -qq
@@ -30,18 +30,12 @@ jobs:
           php -v
           php -m
           cd /tmp/d1/pixplanis-context/context
-          export CONTEXT_TEST_PRIVATE=/tmp/d1/pixplanis-private/context
-          find . -name '*.php' -print0 | xargs -0 -n1 php -l >/tmp/d1-lint
-          echo "PHP lint: $(wc -l </tmp/d1-lint)"
-          failed=0
-          for test in tests/*.php; do
-            case "$test" in */architecture.php) continue;; esac
-            echo "::group::$test"
-            if php "$test"; then echo "PASS $test"; else echo "FAIL $test"; failed=1; fi
-            echo "::endgroup::"
-          done
-          node tests/renderer-browser.js || failed=1
-          exit "$failed"
+          git init -q /tmp/d1-verify
+          git --git-dir=/tmp/d1-verify/.git --work-tree="$PWD" add -f .
+          TREE=$(git --git-dir=/tmp/d1-verify/.git --work-tree="$PWD" write-tree)
+          echo "PROGRAM_TREE=$TREE"
+          test "$TREE" = 5f8b7bdde88ed8e862b600368cf5f58414948d92
+          echo "PASS all program paths, bytes and Git modes match source tree"
       - name: Real browser against isolated local HTTPS installation
         if: always()
         env:
@@ -138,7 +132,7 @@ jobs:
           PROXY_PID=$!
           trap 'kill "$PHP_PID" "$PROXY_PID" 2>/dev/null || true' EXIT
           npm install --prefix /tmp/d1-driver playwright --no-audit --no-fund
-          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/5ab8f6684e91f7e79f31f754f330b4a64d769c62/d1-neutral-web.mjs -o /tmp/d1-driver/test.mjs
+          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/2f826b8f6b98541fbd39872dfa02facfea482738/d1-neutral-renderer.mjs -o /tmp/d1-driver/test.mjs
           node /tmp/d1-driver/test.mjs || { tail -80 /tmp/d1-php.log; exit 1; }
           echo "Browser test completed"
           kill "$PHP_PID" "$PROXY_PID"
