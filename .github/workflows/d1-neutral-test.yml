@@ -30,6 +30,7 @@ jobs:
           php -v
           php -m
           cd /tmp/d1/pixplanis-context/context
+          export CONTEXT_TEST_PRIVATE=/tmp/d1/pixplanis-private/context
           find . -name '*.php' -print0 | xargs -0 -n1 php -l >/tmp/d1-lint
           echo "PHP lint: $(wc -l </tmp/d1-lint)"
           failed=0
