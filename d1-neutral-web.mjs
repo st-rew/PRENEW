@@ -70,4 +70,54 @@ try{
     await effective(after,ext);
     console.log('PASS MCP '+action+' read / proposal / personal web approval / stored and read back');
   }
+
+  // Personal renderer in a real sandboxed browser frame, with a neutral MCP host.
+  await page.goto(url+'/renderer.php');
+  await page.getByRole('button',{name:'Aktiven Schlüssel anzeigen oder erzeugen'}).click();
+  const personal=await page.locator('#renderer-grant').inputValue();
+  assert(personal.startsWith('personal_'));
+  await page.locator('#copy-renderer-grant').click();
+  await page.waitForFunction(()=>document.querySelector('#copy-renderer-status').textContent.length>0);
+  console.log('PASS personal key copy script executes under actual CSP');
+  const denied=await ctx.request.post(url+'/renderer.php',{headers:{Authorization:'Bearer '+bearer},data:{action:'form'}});
+  assert.equal(denied.status(),403);
+  const html=(await rpc('resources/read',{uri:'ui://context/decision'})).contents[0].text;
+  const result=await view();
+  await page.route(url+'/host-fixture',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Neutral host</title><body></body>'}));
+  await page.goto(url+'/host-fixture');
+  await page.evaluate(({html,result})=>{
+    const frame=document.createElement('iframe');frame.id='widget';frame.sandbox='allow-scripts';frame.style='width:100%;height:900px';
+    window.received=[];
+    window.addEventListener('message',e=>{
+      if(e.source!==frame.contentWindow)return;
+      window.received.push(e.data);
+      if(e.data.method==='ui/initialize')frame.contentWindow.postMessage({jsonrpc:'2.0',id:e.data.id,result:{protocolVersion:'2026-01-26'}},'*');
+      if(e.data.method==='ui/notifications/initialized')frame.contentWindow.postMessage({jsonrpc:'2.0',method:'ui/notifications/tool-result',params:result},'*');
+    });
+    frame.srcdoc=html;document.body.append(frame);
+  },{html,result});
+  const widget=page.frameLocator('#widget');
+  await widget.locator('#review').waitFor();
+  await widget.locator('#key').fill(personal);
+  for(const [action,ext,before,after,oldExt] of [['add','d1neutral',0,1,null],['edit','d1other',1,1,'d1neutral'],['remove',null,1,0,'d1other']]){
+    await widget.locator(action==='add'?'#review':'#more').click();
+    await widget.locator('#form select').first().waitFor();
+    await widget.locator('#form select').first().selectOption('github');
+    const list=widget.locator('#form').getByText('GitHub-Quellen',{exact:true}).locator('..');
+    if(action==='add'){
+      await list.getByRole('button',{name:'Eintrag hinzufügen',exact:true}).first().click();
+      await list.getByRole('textbox',{name:'Repository (Eigentümer/Name)',exact:true}).fill('st-rew/PRENEW');
+    }
+    if(action==='remove')await list.getByRole('button',{name:'Eintrag 1 entfernen',exact:true}).last().click();
+    else await list.getByRole('textbox',{name:'1',exact:true}).fill(ext);
+    await widget.getByRole('button',{name:'Änderungsvorschau erstellen',exact:true}).click();
+    await widget.locator('#approve').waitFor();
+    await effective(before,oldExt);
+    await widget.locator('#approve').click();
+    await widget.getByText('Einstellung aktiviert.',{exact:true}).waitFor();
+    await effective(after,ext);
+    console.log('PASS RENDERER '+action+' browser / CORS / personal approval / stored and read back');
+  }
+  assert.equal(await page.evaluate(p=>JSON.stringify(window.received).includes(p),personal),false);
+  console.log('PASS no personal proof in host messages; MCP bearer rejected by personal endpoint');
 }finally{await browser.close();}
