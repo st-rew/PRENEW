@@ -26,6 +26,9 @@ try{
     if(action==='remove')await list.getByRole('button',{name:'Eintrag 1 entfernen',exact:true}).last().click();
     else await list.getByRole('textbox',{name:'1',exact:true}).fill(ext);
     await page.locator('#settings-preview').click();
+    await page.waitForLoadState('domcontentloaded');
+    const alert=await page.locator('[role=alert]').allTextContents();
+    if(alert.length)throw Error('Web preview: '+alert.join(' | '));
     await page.locator('button[name=action][value=approve]').waitFor();
     verify(before,oldExt);
     await page.locator('button[name=action][value=approve]').click();
