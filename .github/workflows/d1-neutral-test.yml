@@ -60,6 +60,24 @@ jobs:
             chmod($p->path."/setup.key",0600);
             (new Context\Installation($p))->install(["setup_key"=>$key,"username"=>"neutral","password"=>"neutral-test-only","repeat_password"=>"neutral-test-only"]);
           '
+          php -r '
+            require getenv("D1_PROGRAM")."/src/load.php";
+            $p=getenv("D1_PRIVATE")."/CONTEXT.md";
+            $s=Context\Settings::markdown($p);
+            $c=Context\Settings::parse($s);
+            $c->mcp->enabled=true;
+            $c->mcp->issuer="https://localhost:8443";
+            $c->mcp->redirect_uris=["https://client.example.test/callback"];
+            $c->mcp->scopes=["read","settings:propose"];
+            file_put_contents($p,Context\Settings::render($s,$c));
+            $o=new Context\OAuthConfiguration($c);
+            $st=new Context\State(getenv("D1_PRIVATE")."/data");
+            $client=$o->clientId($o->redirects[0]);
+            $fixture="ctx_".bin2hex(random_bytes(32));
+            $st->issueOAuthCode("neutral-code",$client,"neutral-challenge",$o->scopes,$o->resource,time()+300,"neutral-consent");
+            $st->exchangeOAuthCode("neutral-code",$client,"neutral-challenge",$o->resource,hash("sha256",$fixture),time()+3600);
+            file_put_contents("/tmp/d1-browser/mcp-fixture",$fixture);
+          '
           cat >/tmp/d1-router.php <<'PHP'
           <?php
           $_SERVER['HTTPS']='on';
@@ -102,7 +120,7 @@ jobs:
           PROXY_PID=$!
           trap 'kill "$PHP_PID" "$PROXY_PID" 2>/dev/null || true' EXIT
           npm install --prefix /tmp/d1-driver playwright --no-audit --no-fund
-          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/095aec8bcd3d59a09de83152ff0c561a399a48fd/d1-neutral-web.mjs -o /tmp/d1-driver/test.mjs
+          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/0e53aefe288d9d042e5e0f72567de4f92193e672/d1-neutral-web.mjs -o /tmp/d1-driver/test.mjs
           node /tmp/d1-driver/test.mjs || { tail -80 /tmp/d1-php.log; exit 1; }
           echo "Browser test completed"
           kill "$PHP_PID" "$PROXY_PID"
