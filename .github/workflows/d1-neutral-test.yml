@@ -1,0 +1,55 @@
+name: Context D1 neutral integration
+on:
+  pull_request:
+    branches: [context-correction]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Fetch already public delivery archives only
+        run: |
+          set -eux
+          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/059aa87b51901b06c8537f4fc9c7ea7945312b81/Context.zip -o /tmp/Context.zip
+          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/059aa87b51901b06c8537f4fc9c7ea7945312b81/Context-private.zip -o /tmp/Context-private.zip
+          unzip -tq /tmp/Context.zip
+          unzip -tq /tmp/Context-private.zip
+          mkdir -p /tmp/d1/pixplanis-context /tmp/d1/pixplanis-private
+          unzip -q /tmp/Context.zip -d /tmp/d1/pixplanis-context
+          unzip -q /tmp/Context-private.zip -d /tmp/d1/pixplanis-private
+          cd /tmp/d1
+          find pixplanis-private -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/priv-before
+          find pixplanis-context/context -type f | wc -l
+      - name: PHP and JavaScript integration with neutral fixtures
+        run: |
+          set -eux
+          sudo apt-get update -qq
+          sudo apt-get install -y php-cli php-sqlite3 php-curl php-mbstring
+          php -v
+          php -m
+          cd /tmp/d1/pixplanis-context/context
+          find . -name '*.php' -print0 | xargs -0 -n1 php -l >/tmp/d1-lint
+          echo "PHP lint: $(wc -l </tmp/d1-lint)"
+          failed=0
+          for test in tests/*.php; do
+            case "$test" in */architecture.php) continue;; esac
+            echo "::group::$test"
+            if php "$test"; then echo "PASS $test"; else echo "FAIL $test"; failed=1; fi
+            echo "::endgroup::"
+          done
+          node tests/renderer-browser.js || failed=1
+          exit "$failed"
+      - name: Neutral program swap and archive integrity
+        if: always()
+        run: |
+          set -eux
+          cd /tmp/d1
+          find pixplanis-private -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/priv-after
+          diff -u /tmp/priv-before /tmp/priv-after
+          mv pixplanis-context/context /tmp/d1-old-program
+          unzip -q /tmp/Context.zip -d pixplanis-context
+          diff -qr /tmp/d1-old-program pixplanis-context/context
+          find pixplanis-private -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/priv-after-swap
+          diff -u /tmp/priv-before /tmp/priv-after-swap
