@@ -41,4 +41,33 @@ try{
   await page.locator('#copy-markdown').click();
   await page.waitForFunction(()=>document.querySelector('#copy-feedback').textContent.length>0);
   console.log('PASS WEB complete Markdown view and clipboard handler');
+
+  // Neutral MCP HTTP client; server uses the same OAuth permission checks as deployed.
+  const bearer=fs.readFileSync('/tmp/d1-browser/mcp-fixture','utf8').trim();
+  async function rpc(method,params){
+    const r=await ctx.request.post(url+'/mcp.php',{headers:{Authorization:'Bearer '+bearer},data:{jsonrpc:'2.0',id:1,method,params}});
+    assert.equal(r.status(),200);
+    const body=await r.json();assert(!body.error,JSON.stringify(body.error));
+    assert(!body.result?.isError,body.result?.content?.[0]?.text);
+    return body.result;
+  }
+  const view=async()=>await rpc('tools/call',{name:'context_settings_view',arguments:{area:'github'}});
+  async function effective(n,ext){
+    verify(n,ext);
+    assert.deepEqual((await view()).structuredContent.value.sources,config().github.sources);
+  }
+  for(const [action,ext,before,after,oldExt] of [['add','d1neutral',0,1,null],['edit','d1other',1,1,'d1neutral'],['remove',null,1,0,'d1other']]){
+    const v=(await view()).structuredContent;
+    if(action==='add')v.value.sources.push({repository_id:null,repository_full_name:'st-rew/PRENEW',key:'',branch:'',directory:'',extensions:[ext]});
+    else if(action==='edit')v.value.sources[0].extensions=[ext];
+    else v.value.sources=[];
+    const p=(await rpc('tools/call',{name:'context_settings_prepare',arguments:{role:'Neutral',area:'github',area_json:JSON.stringify(v.value),version:v.version}})).structuredContent;
+    assert.equal(p.state,'awaiting_personal_decision');
+    await effective(before,oldExt);
+    await page.goto(p.personal_url);
+    await page.locator('button[name=action][value=approve]').click();
+    await page.getByText('Die dargestellte Einstellung wurde aktiviert.',{exact:true}).waitFor();
+    await effective(after,ext);
+    console.log('PASS MCP '+action+' read / proposal / personal web approval / stored and read back');
+  }
 }finally{await browser.close();}
