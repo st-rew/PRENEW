@@ -12,8 +12,8 @@ jobs:
       - name: Fetch already public delivery archives only
         run: |
           set -eux
-          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/e7cb51f4697c8ad7e9645f878d45e6f230680be6/Context.zip -o /tmp/Context.zip
-          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/e7cb51f4697c8ad7e9645f878d45e6f230680be6/Context-private.zip -o /tmp/Context-private.zip
+          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/85a0f2642bd88c5a5a999922b76c6d10eff547cd/Context.zip -o /tmp/Context.zip
+          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/85a0f2642bd88c5a5a999922b76c6d10eff547cd/Context-private.zip -o /tmp/Context-private.zip
           unzip -tq /tmp/Context.zip
           unzip -tq /tmp/Context-private.zip
           mkdir -p /tmp/d1/pixplanis-context /tmp/d1/pixplanis-private
@@ -78,6 +78,22 @@ jobs:
             $st->exchangeOAuthCode("neutral-code",$client,"neutral-challenge",$o->resource,hash("sha256",$fixture),time()+3600);
             file_put_contents("/tmp/d1-browser/mcp-fixture",$fixture);
           '
+          # Replace the previous program with the candidate after initializing a populated private installation.
+          mkdir -p "$D1_PRIVATE/data/originals/neutral" "$D1_PRIVATE/neutral-backup"
+          chmod 700 "$D1_PRIVATE/neutral-backup"
+          printf '# Neutral fixture original\n' > "$D1_PRIVATE/data/originals/neutral/fixture.md"
+          php "$D1_PROGRAM/bin/backup.php" create "$D1_PRIVATE/data" "$D1_PRIVATE/neutral-backup"
+          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/e7cb51f4697c8ad7e9645f878d45e6f230680be6/Context.zip -o /tmp/d1-old.zip
+          mv "$D1_PROGRAM" /tmp/d1-new-program
+          unzip -q /tmp/d1-old.zip -d /tmp/d1-browser/pixplanis-context
+          cd /tmp/d1-browser
+          find pixplanis-private -type f -print0 | sort -z | xargs -0 sha256sum >/tmp/d1-upgrade-before
+          mv "$D1_PROGRAM" /tmp/d1-previous-program
+          unzip -q /tmp/Context.zip -d /tmp/d1-browser/pixplanis-context
+          find pixplanis-private -type f -print0 | sort -z | xargs -0 sha256sum >/tmp/d1-upgrade-after
+          diff -u /tmp/d1-upgrade-before /tmp/d1-upgrade-after
+          diff -qr /tmp/d1-new-program "$D1_PROGRAM"
+          echo "PASS previous to candidate upgrade preserves populated configuration, credentials, SQLite, originals, backups"
           cat >/tmp/d1-router.php <<'PHP'
           <?php
           $_SERVER['HTTPS']='on';
@@ -120,15 +136,11 @@ jobs:
           PROXY_PID=$!
           trap 'kill "$PHP_PID" "$PROXY_PID" 2>/dev/null || true' EXIT
           npm install --prefix /tmp/d1-driver playwright --no-audit --no-fund
-          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/0e53aefe288d9d042e5e0f72567de4f92193e672/d1-neutral-web.mjs -o /tmp/d1-driver/test.mjs
+          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/5ab8f6684e91f7e79f31f754f330b4a64d769c62/d1-neutral-web.mjs -o /tmp/d1-driver/test.mjs
           node /tmp/d1-driver/test.mjs || { tail -80 /tmp/d1-php.log; exit 1; }
           echo "Browser test completed"
           kill "$PHP_PID" "$PROXY_PID"
           trap - EXIT
-          mkdir -p "$D1_PRIVATE/data/originals/neutral" "$D1_PRIVATE/neutral-backup"
-          chmod 700 "$D1_PRIVATE/neutral-backup"
-          printf '# Neutral fixture original\n' > "$D1_PRIVATE/data/originals/neutral/fixture.md"
-          php "$D1_PROGRAM/bin/backup.php" create "$D1_PRIVATE/data" "$D1_PRIVATE/neutral-backup"
           cd /tmp/d1-browser
           find pixplanis-private -type f -print0 | sort -z | xargs -0 sha256sum >/tmp/d1-populated-before
           mv pixplanis-context/context /tmp/d1-browser-old-program
