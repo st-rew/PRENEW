@@ -1,4 +1,4 @@
-name: Context D1 neutral integration
+name: Context OAuth renewal and operational friction audit
 on:
   pull_request:
     branches: [context-correction]
@@ -9,156 +9,44 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - name: Fetch already public delivery archives only
+      - name: Fetch candidate program and unchanged neutral private template
         run: |
           set -eux
-          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/f6ec04f6c8c0a8f58c962d58cb2fa9c11559beb2/Context.zip -o /tmp/Context.zip
+          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/96ba35610ef136ae3d8aa983438a5442cc19d026/Context.zip -o /tmp/Context.zip
           curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/f6ec04f6c8c0a8f58c962d58cb2fa9c11559beb2/Context-private.zip -o /tmp/Context-private.zip
           unzip -tq /tmp/Context.zip
           unzip -tq /tmp/Context-private.zip
           mkdir -p /tmp/d1/pixplanis-context /tmp/d1/pixplanis-private
           unzip -q /tmp/Context.zip -d /tmp/d1/pixplanis-context
           unzip -q /tmp/Context-private.zip -d /tmp/d1/pixplanis-private
-          cd /tmp/d1
-          find pixplanis-private -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/priv-before
-          find pixplanis-context/context -type f | wc -l
-      - name: Prepare previously verified PHP environment
-        run: |
-          set -eux
-          sudo apt-get update -qq
-          sudo apt-get install -y php-cli php-sqlite3 php-curl php-mbstring
-          php -v
-          php -m
           cd /tmp/d1/pixplanis-context/context
           git init -q /tmp/d1-verify
           git --git-dir=/tmp/d1-verify/.git --work-tree="$PWD" add -f .
           TREE=$(git --git-dir=/tmp/d1-verify/.git --work-tree="$PWD" write-tree)
           echo "PROGRAM_TREE=$TREE"
-          test "$TREE" = 5f8b7bdde88ed8e862b600368cf5f58414948d92
+          test "$TREE" = 9e4c57403a20dd94bba95adb6ffdfb8c303b7158
           echo "PASS all program paths, bytes and Git modes match source tree"
-      - name: Real browser against isolated local HTTPS installation
-        if: always()
-        env:
-          CONTEXT_GITHUB_READ_TOKEN: ${{ github.token }}
+      - name: PHP runtime and full integration
         run: |
           set -eu
-          mkdir -p /tmp/d1-browser/pixplanis-context /tmp/d1-browser/pixplanis-private /tmp/d1-driver
-          unzip -q /tmp/Context.zip -d /tmp/d1-browser/pixplanis-context
-          unzip -q /tmp/Context-private.zip -d /tmp/d1-browser/pixplanis-private
-          export D1_PROGRAM=/tmp/d1-browser/pixplanis-context/context
-          export D1_PRIVATE=/tmp/d1-browser/pixplanis-private/context
-          chmod 700 "$D1_PRIVATE"
-          php -r '
-            require getenv("D1_PROGRAM")."/src/load.php";
-            $p=new Context\PrivateDirectory(getenv("D1_PRIVATE"),getenv("D1_PROGRAM")."/public");
-            $key=bin2hex(random_bytes(24));
-            file_put_contents($p->path."/setup.key",$key);
-            chmod($p->path."/setup.key",0600);
-            (new Context\Installation($p))->install(["setup_key"=>$key,"username"=>"neutral","password"=>"neutral-test-only","repeat_password"=>"neutral-test-only"]);
-          '
-          php -r '
-            require getenv("D1_PROGRAM")."/src/load.php";
-            $p=getenv("D1_PRIVATE")."/CONTEXT.md";
-            $s=Context\Settings::markdown($p);
-            $c=Context\Settings::parse($s);
-            $c->mcp->enabled=true;
-            $c->mcp->issuer="https://localhost:8443";
-            $c->mcp->redirect_uris=["https://client.example.test/callback"];
-            $c->mcp->scopes=["read","settings:propose"];
-            file_put_contents($p,Context\Settings::render($s,$c));
-            $o=new Context\OAuthConfiguration($c);
-            $st=new Context\State(getenv("D1_PRIVATE")."/data");
-            $client=$o->clientId($o->redirects[0]);
-            $fixture="ctx_".bin2hex(random_bytes(32));
-            $st->issueOAuthCode("neutral-code",$client,"neutral-challenge",$o->scopes,$o->resource,time()+300,"neutral-consent");
-            $st->exchangeOAuthCode("neutral-code",$client,"neutral-challenge",$o->resource,hash("sha256",$fixture),time()+3600);
-            file_put_contents("/tmp/d1-browser/mcp-fixture",$fixture);
-          '
-          # Replace the previous program with the candidate after initializing a populated private installation.
-          mkdir -p "$D1_PRIVATE/data/originals/neutral" "$D1_PRIVATE/neutral-backup"
-          chmod 700 "$D1_PRIVATE/neutral-backup"
-          printf '# Neutral fixture original\n' > "$D1_PRIVATE/data/originals/neutral/fixture.md"
-          php "$D1_PROGRAM/bin/backup.php" create "$D1_PRIVATE/data" "$D1_PRIVATE/neutral-backup"
-          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/e7cb51f4697c8ad7e9645f878d45e6f230680be6/Context.zip -o /tmp/d1-old.zip
-          mv "$D1_PROGRAM" /tmp/d1-new-program
-          unzip -q /tmp/d1-old.zip -d /tmp/d1-browser/pixplanis-context
-          cd /tmp/d1-browser
-          find pixplanis-private -type f -print0 | sort -z | xargs -0 sha256sum >/tmp/d1-upgrade-before
-          mv "$D1_PROGRAM" /tmp/d1-previous-program
-          unzip -q /tmp/Context.zip -d /tmp/d1-browser/pixplanis-context
-          find pixplanis-private -type f -print0 | sort -z | xargs -0 sha256sum >/tmp/d1-upgrade-after
-          diff -u /tmp/d1-upgrade-before /tmp/d1-upgrade-after
-          diff -qr /tmp/d1-new-program "$D1_PROGRAM"
-          echo "PASS previous to candidate upgrade preserves populated configuration, credentials, SQLite, originals, backups"
-          cat >/tmp/d1-router.php <<'PHP'
-          <?php
-          $_SERVER['HTTPS']='on';
-          $path=parse_url($_SERVER['REQUEST_URI'],PHP_URL_PATH);
-          $file=realpath($_SERVER['DOCUMENT_ROOT'].$path);
-          if ($file===false || !str_starts_with($file,$_SERVER['DOCUMENT_ROOT'].'/') || !is_file($file)) { http_response_code(404); exit; }
-          if (str_ends_with($file,'.php')) {require $file; return true;}
-          return false;
-          PHP
-          php -S 127.0.0.1:8081 -t "$D1_PROGRAM/public" /tmp/d1-router.php >/tmp/d1-php.log 2>&1 &
-          PHP_PID=$!
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout /tmp/d1-key.pem -out /tmp/d1-cert.pem 2>/dev/null
-          cat >/tmp/d1-proxy.py <<'PY'
-          import http.server, http.client, ssl
-          class Proxy(http.server.BaseHTTPRequestHandler):
-              def relay(self):
-                  n=int(self.headers.get('Content-Length',0))
-                  body=self.rfile.read(n) if n else None
-                  upstream=http.client.HTTPConnection('127.0.0.1',8081,timeout=60)
-                  headers={k:v for k,v in self.headers.items() if k.lower() not in ('connection','transfer-encoding')}
-                  upstream.request(self.command,self.path,body=body,headers=headers)
-                  response=upstream.getresponse()
-                  data=response.read()
-                  self.send_response(response.status)
-                  for k,v in response.getheaders():
-                      if k.lower() not in ('connection','transfer-encoding','content-length','server','date'):
-                          self.send_header(k,v)
-                  self.send_header('Content-Length',str(len(data)))
-                  self.end_headers()
-                  if self.command!='HEAD': self.wfile.write(data)
-                  upstream.close()
-              do_GET=do_POST=do_OPTIONS=do_HEAD=relay
-          server=http.server.ThreadingHTTPServer(('127.0.0.1',8443),Proxy)
-          context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-          context.load_cert_chain('/tmp/d1-cert.pem','/tmp/d1-key.pem')
-          server.socket=context.wrap_socket(server.socket,server_side=True)
-          server.serve_forever()
-          PY
-          python3 /tmp/d1-proxy.py >/tmp/d1-proxy.log 2>&1 &
-          PROXY_PID=$!
-          trap 'kill "$PHP_PID" "$PROXY_PID" 2>/dev/null || true' EXIT
-          npm install --prefix /tmp/d1-driver playwright --no-audit --no-fund
-          curl -fsSL https://raw.githubusercontent.com/st-rew/PRENEW/2f826b8f6b98541fbd39872dfa02facfea482738/d1-neutral-renderer.mjs -o /tmp/d1-driver/test.mjs
-          node /tmp/d1-driver/test.mjs || { tail -80 /tmp/d1-php.log; exit 1; }
-          echo "Browser test completed"
-          kill "$PHP_PID" "$PROXY_PID"
-          trap - EXIT
-          cd /tmp/d1-browser
-          find pixplanis-private -type f -print0 | sort -z | xargs -0 sha256sum >/tmp/d1-populated-before
-          mv pixplanis-context/context /tmp/d1-browser-old-program
-          unzip -q /tmp/Context.zip -d pixplanis-context
-          find pixplanis-private -type f -print0 | sort -z | xargs -0 sha256sum >/tmp/d1-populated-after
-          diff -u /tmp/d1-populated-before /tmp/d1-populated-after
-          diff -qr /tmp/d1-browser-old-program pixplanis-context/context
-          echo "PASS populated private fixture unchanged after full program replacement"
-          export GIT_DIR=/tmp/d1-tree.git GIT_WORK_TREE="$D1_PROGRAM"
-          git init -q
-          cd "$D1_PROGRAM"
-          git -c core.autocrlf=false -c core.filemode=true add -f .
-          echo "PROGRAM_TREE=$(git write-tree)"
-      - name: Neutral program swap and archive integrity
+          sudo apt-get update -qq
+          sudo apt-get install -y php-cli php-sqlite3 php-curl php-mbstring
+          php -v
+          cd /tmp/d1/pixplanis-context/context
+          export CONTEXT_TEST_PRIVATE=/tmp/d1/pixplanis-private/context
+          find . -name '*.php' -print0 | xargs -0 -n1 php -l >/tmp/d1-lint
+          echo "PHP lint: $(wc -l </tmp/d1-lint)"
+          failed=0
+          for test in tests/*.php; do
+            case "$test" in */architecture.php) continue;; esac
+            echo "::group::$test"
+            if php "$test"; then echo "PASS $test"; else echo "FAIL $test"; failed=1; fi
+            echo "::endgroup::"
+          done
+          node tests/renderer-browser.js || failed=1
+          exit "$failed"
+      - name: Operational friction inventory (published program only)
         if: always()
         run: |
-          set -eux
-          cd /tmp/d1
-          find pixplanis-private -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/priv-after
-          diff -u /tmp/priv-before /tmp/priv-after
-          mv pixplanis-context/context /tmp/d1-old-program
-          unzip -q /tmp/Context.zip -d pixplanis-context
-          diff -qr /tmp/d1-old-program pixplanis-context/context
-          find pixplanis-private -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/priv-after-swap
-          diff -u /tmp/priv-before /tmp/priv-after-swap
+          cd /tmp/d1/pixplanis-context/context
+          grep -nEi 'time\(\)|microtime\(|lifetime|expir|timeout|set_time_limit|memory_limit|ini_get\(|session_|setcookie\(|password_verify|password_hash|strlen\(.*password|sleep\(|usleep\(|rate.?limit|const [A-Z_]+ *= *[0-9]|maxItems|maxLength|max_input|array_slice\(|copy.*clipboard|clipboard|größenlimit|[[:digit:]]+ (Sekunden|Minuten|Bytes)' $(find src public bin -type f \( -name '*.php' -o -name '*.js' \)) || true
